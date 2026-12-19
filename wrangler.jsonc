@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aroundtheroom",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-09-01",
+
+  // Static site (index.html, cards.js, ...). Only /api/* runs the Worker code;
+  // everything else is served straight from ./public.
+  "assets": {
+    "directory": "./public",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // One Durable Object instance per game room.
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+
+  "observability": { "enabled": true }
+}

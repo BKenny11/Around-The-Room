@@ -1,4 +1,4 @@
-data = {
+globalThis.data = {
     "cards":[
       
       // Buzzed Cards

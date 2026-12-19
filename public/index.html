@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Around The Room</title>
+<script src="https://cdn.jsdelivr.net/npm/vue@2/dist/vue.js"></script>
+<script src="./cards.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.7.2/animate.min.css">
+<link rel="stylesheet" href="./game.css">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/x-icon" href="./favicon.ico">
+<meta name="description" content="A fun multiplayer game to have some drinks among friends">
+<link rel="canonical" href="https://bkenny11.github.io/Around-The-Room/" />
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#31b2fe">
+
+<body>
+    <div id="app">
+        <div class="welcome-card" v-if="!gameStarted && !roomScreen && !room">
+            <img src="./Hero.png" width="230">
+            <div class="start-title">Welcome to <div class="title-inset">Around the Room!</div></div>
+
+            <div><button class="game-button" onclick="myObject.quickStart()">Quick Start!</button></div>
+            <div><button class="game-button" onclick="myObject.startGame()">Enter Players!</button></div>
+            <div class="welcome-divider">or play together on separate phones</div>
+            <div class="welcome-room-buttons">
+                <button class="game-button" @click="openRoomScreen('create')">Create Room</button>
+                <button class="game-button" @click="openRoomScreen('join')">Join Room</button>
+            </div>
+            <!-- <button class="inverse-game-button" onclick="myObject.openSuggestionModal()">Suggest Card!</button> -->
+
+            <div class="notes">
+                <div>Based on a combination of the phone app game <i>Piccolo</i> and the card game <i>Buzzed</i>, all
+                    you have to do is pick a card and do as it
+                    says! Enjoy 🍻</div>
+
+
+                <!-- <div><span class="warning">WARNING:</span> This game will get you tipsy</div> -->
+            </div>
+        </div>
+        <div v-if="gameStarted && !playersEntered" class="enter-screen">
+            <div class="start-title">Enter the players!</div>
+
+            <div class="player-list">
+                <div v-for="player of players" :key="player" class="player-entry animated bounceInLeft">
+                    {{player}}
+                </div>
+            </div>
+
+            <div class="input-holder">
+                <input type="text" class="name-field" v-on:keyup.enter="enterPlayer()" v-model="newPlayer"
+                    placeholder="Player's Name">
+                <button onclick="myObject.enterPlayer()" class="add-button">+</button>
+            </div>
+            <div>
+                <button onclick="myObject.finishEnteringPlayers()" class="begin-button">Begin Game</button>
+            </div>
+
+        </div>
+        <div v-if="gameStarted && playersEntered">
+            <div class="game-board">
+                <button class="deck" v-if="cards.length > 0" onclick="myObject.pickCard()">
+                    <img src="./Hero.png" height="50">
+                    Draw Card
+                </button>
+                <div class="cards-holder" v-if="cards.length > 0">
+                    <div class="card animated slideInLeft faster" v-for="card of cardsPulled" :key="card.id">
+                        {{interpolateCard(card.text)}}
+                    </div>
+                </div>
+                <div v-if="cards.length == 0" class="welcome-card">
+                    <div class="title">Out of Cards!</div>
+                    <button class="game-button" onclick="myObject.startNewGame()">Start a new Game!</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ===== Multiplayer rooms ===== -->
+
+        <!-- Create / join form -->
+        <div v-if="roomScreen && !room" class="enter-screen room-form">
+            <div class="start-title">{{ roomScreen === 'create' ? 'Create a Room' : 'Join a Room' }}</div>
+
+            <div class="form-row" v-if="roomScreen === 'join'">
+                <input type="text" class="name-field code-field" maxlength="4" autocapitalize="characters"
+                    autocomplete="off" placeholder="ROOM CODE" v-model="joinCode" @input="joinCode = joinCode.toUpperCase()"
+                    @keyup.enter="submitRoomForm()">
+            </div>
+            <div class="form-row">
+                <input type="text" class="name-field" maxlength="20" placeholder="Your Name" v-model="myName"
+                    @keyup.enter="submitRoomForm()">
+            </div>
+
+            <div class="room-error" v-if="roomError">{{ roomError }}</div>
+
+            <div>
+                <button class="begin-button" :disabled="busy" @click="submitRoomForm()">
+                    {{ busy ? 'Connecting...' : (roomScreen === 'create' ? 'Create Room' : 'Join Room') }}
+                </button>
+            </div>
+            <div><button class="link-button" @click="leaveRoom()">Back</button></div>
+        </div>
+
+        <!-- Lobby -->
+        <div v-if="room && room.phase === 'lobby'" class="enter-screen room-lobby">
+            <div class="start-title">Room Code</div>
+            <div class="room-code">{{ room.code }}</div>
+            <div><button class="link-button" @click="shareRoom()">{{ shareNote || 'Share invite link' }}</button></div>
+
+            <div class="player-list">
+                <div v-for="p of room.players" :key="p.id" class="player-entry animated bounceInLeft">
+                    <span class="presence" :class="{ online: p.connected }"></span>
+                    {{ p.name }}
+                    <span class="tag" v-if="p.id === room.hostId">host</span>
+                    <span class="tag" v-if="p.id === room.you">you</span>
+                    <button class="kick-button" v-if="isHost && p.id !== room.you" @click="send({ type: 'kick', id: p.id })"
+                        title="Remove player">&times;</button>
+                </div>
+            </div>
+
+            <label class="option" v-if="isHost">
+                <input type="checkbox" :checked="room.settings.usePlayerNames"
+                    @change="send({ type: 'settings', usePlayerNames: $event.target.checked })">
+                Use player names in cards
+            </label>
+            <div class="option" v-else>
+                Player names in cards: {{ room.settings.usePlayerNames ? 'on' : 'off' }}
+            </div>
+
+            <div v-if="isHost">
+                <button class="begin-button" @click="send({ type: 'start' })">Start Game</button>
+            </div>
+            <div v-else class="waiting">
+                Waiting for {{ hostName }} to start...
+                <div v-if="!host || !host.connected"><button class="link-button" @click="send({ type: 'claimHost' })">Host is
+                        offline - take over as host</button></div>
+            </div>
+        </div>
+
+        <!-- Game -->
+        <div v-if="room && room.phase === 'playing'">
+            <div class="turn-banner">
+                <div v-if="room.deckCount === 0 && !room.history.length">No cards to draw!</div>
+                <div v-else-if="room.deckCount === 0">That was the last card!</div>
+                <div v-else-if="myTurn">Your turn - draw a card!</div>
+                <div v-else>{{ currentName }}'s turn</div>
+                <div class="turn-sub" v-if="room.deckCount > 0 && !myTurn && isHost">You're the host, so you can draw for them</div>
+                <div class="turn-sub" v-if="room.deckCount > 0 && current && !current.connected">
+                    {{ currentName }} is offline
+                    <button class="link-button" v-if="isHost" @click="send({ type: 'skip' })">Skip</button>
+                </div>
+            </div>
+
+            <div class="game-board">
+                <button class="deck" :disabled="!canDraw" :class="{ 'deck-waiting': !canDraw }"
+                    @click="send({ type: 'draw' })">
+                    <img src="./Hero.png" height="50">
+                    {{ room.deckCount === 0 ? 'Out of Cards' : (canDraw ? 'Draw Card' : 'Waiting...') }}
+                </button>
+                <div class="cards-holder">
+                    <div class="card animated slideInLeft faster" v-for="card of visibleCards" :key="card.seq">
+                        <div class="card-meta">{{ card.playerName }} drew</div>
+                        {{ card.text }}
+                    </div>
+                </div>
+            </div>
+
+            <div class="player-strip">
+                <span v-for="p of room.players" :key="p.id" class="strip-player"
+                    :class="{ current: p.id === room.turnId, offline: !p.connected }">{{ p.name }}</span>
+            </div>
+        </div>
+
+        <div class="room-toast" v-if="toast">{{ toast }}</div>
+        <div class="connection-note" v-if="room && connection !== 'open'">Reconnecting...</div>
+        <button v-if="room && isHost && room.phase === 'playing'" class="add-suggestion-button"
+            @click="send({ type: 'newGame' })">Back to Lobby</button>
+        <button v-if="room" class="new-game-button" @click="leaveRoom()">Leave Room</button>
+
+        <!-- <button v-if="gameStarted" class="add-suggestion-button" onclick="myObject.openSuggestionModal()">Suggest
+            Card</button> -->
+        <button v-if="gameStarted" class="new-game-button" onclick="myObject.startNewGame()">Start New Game</button>
+
+        <!-- <div v-if="showingSuggestionModal" class="modal-background">
+            <div class="suggestion-modal">
+                <div class="suggestion-title">Submit Card Suggestion</div>
+                <div class="suggestion-buttons">
+                    <textarea class="name-field" type="text" v-model="suggestion"></textarea>
+                    <div class="button-holder">
+                        <button class="suggestion-button" onclick="myObject.cancelSuggestion()">Cancel</button>
+                        <button class="suggestion-button" onclick="myObject.submitSuggestion()">Submit</button>
+                    </div>
+                </div>
+            </div>
+        </div> -->
+    </div>
+
+    <script>
+
+        if (navigator.serviceWorker) {
+            navigator.serviceWorker.register('./sw.js')
+        }
+
+        var myObject = new Vue({
+            el: '#app',
+            data: {
+                cards: [],
+                players: [],
+                cardsPulled: [],
+                playersUsed: [],
+                newPlayer: '',
+                gameStarted: false,
+                playersEntered: false,
+                showingSuggestionModal: false,
+                suggestion: '',
+
+                // --- multiplayer room state ---
+                roomScreen: null,      // null | 'create' | 'join' (the form being shown)
+                room: null,            // latest public state from the server
+                connection: 'idle',    // idle | connecting | open | reconnecting
+                joinCode: '',
+                myName: localStorage.getItem('atr:name') || '',
+                roomError: '',
+                busy: false,
+                toast: '',
+                shareNote: ''
+            },
+            computed: {
+                isHost() { return !!this.room && this.room.hostId === this.room.you; },
+                myTurn() { return !!this.room && this.room.turnId === this.room.you; },
+                host() { return this.room && this.room.players.find(p => p.id === this.room.hostId); },
+                hostName() { return this.host ? this.host.name : 'the host'; },
+                current() { return this.room && this.room.players.find(p => p.id === this.room.turnId); },
+                currentName() { return this.current ? this.current.name : ''; },
+                canDraw() {
+                    return !!this.room && this.room.deckCount > 0 && (this.myTurn || this.isHost);
+                },
+                visibleCards() { return this.room ? this.room.history.slice(-3) : []; }
+            },
+            methods: {
+                startGame() {
+                    myObject.gameStarted = true;
+                    myObject.cardsPulled = [];
+                    myObject.cards = data.cards
+                    // fetch('https://bkcards-api-1d638a347ffe.herokuapp.com/card/all')
+                    //     .then(response => response.json())
+                    //     .then(data => {
+                    //         console.log(data);
+                    //         myObject.cards = data.cards.map(card => {
+                    //             return {
+                    //                 id: card.id,
+                    //                 text: card.text
+                    //             }
+                    //         });
+                    //     })
+                },
+
+                quickStart() {
+                    myObject.gameStarted = true;
+                    myObject.cardsPulled = [];
+                    myObject.cards = data.cards;
+                    // fetch('https://bkcards-api-1d638a347ffe.herokuapp.com/card/all')
+                    //     .then(response => response.json())
+                    //     .then(data => {
+                    //         console.log(data);
+                    //         myObject.cards = data.cards.filter(card => !card.playerSpecific).map(card => {
+                    //             return {
+                    //                 id: card.id,
+                    //                 text: card.text
+                    //             }
+                    //         });
+                    //     })
+                    myObject.playersEntered = true;
+                },
+
+                startNewGame(){
+                    myObject.gameStarted = false;
+                    myObject.playersEntered = false;
+                    myObject.players = [];
+                    myObject.cardsPulled = [];
+                    myObject.playersUsed = [];
+                    myObject.newPlayer = '';
+                    myObject.suggestion = '';
+                },
+
+                // openSuggestionModal() {
+                //     myObject.showingSuggestionModal = true;
+                // },
+
+                // cancelSuggestion() {
+                //     myObject.showingSuggestionModal = false;
+                // },
+
+                // submitSuggestion() {
+                //     fetch('https://bkcards-api-1d638a347ffe.herokuapp.com/suggestion', {
+                //             method: 'POST',
+                //             headers: {
+                //                 'Content-Type': 'application/json'
+                //             },
+                //             body: JSON.stringify({
+                //                 text: myObject.suggestion
+                //             })
+                //         })
+                //         .then(response => response.json())
+                //         .then(data => {
+                //             myObject.showingSuggestionModal = false;
+                //         })
+                // },
+
+                enterPlayer() {
+                    myObject.players.push(myObject.newPlayer);
+                    myObject.newPlayer = '';
+                },
+
+                removePlayer(player) {
+                    myObject.players = myObject.players.splice(myObject.players.indexOf(player), 1);
+                },
+
+                finishEnteringPlayers() {
+                    myObject.playersEntered = true;
+                },
+
+                pickCard() {
+                    if (myObject.cards.length > 0) {
+                        let card_index = Math.floor(Math.random() * myObject.cards.length);
+                        myObject.cardsPulled.push(myObject.cards[card_index]);
+                        myObject.cards.splice(card_index, 1);
+                    }
+                },
+
+                interpolateCard(cardText) {
+                    if (cardText.includes('$p')) {
+                        let shuffledPlayers = myObject.shuffle(myObject.players);
+                        let parsedText = cardText;
+                        for (let i = 0; i < 3; i++) {
+                            parsedText = parsedText.replace(`$p${i}`, shuffledPlayers[i]);
+                        }
+                        return parsedText
+                    } else {
+                        return cardText;
+                    }
+                },
+
+
+                // ================= multiplayer rooms =================
+
+                openRoomScreen(kind) {
+                    myObject.roomScreen = kind;
+                    myObject.roomError = '';
+                },
+
+                submitRoomForm() {
+                    if (myObject.busy) return;
+                    const name = myObject.myName.trim();
+                    if (!name) { myObject.roomError = 'Please enter your name.'; return; }
+                    myObject.roomError = '';
+                    myObject.busy = true;
+                    localStorage.setItem('atr:name', name);
+
+                    if (myObject.roomScreen === 'create') {
+                        fetch('/api/rooms', { method: 'POST' })
+                            .then(r => r.ok ? r.json() : Promise.reject())
+                            .then(body => myObject.connect(body.code, name))
+                            .catch(() => myObject.failForm('Could not create a room. Check your connection and try again.'));
+                    } else {
+                        const code = myObject.joinCode.trim().toUpperCase();
+                        if (!/^[A-Z]{4}$/.test(code)) { myObject.failForm('Room codes are 4 letters.'); return; }
+                        fetch('/api/rooms/' + code)
+                            .then(r => {
+                                if (r.status === 404) return myObject.failForm('No room with that code.');
+                                if (!r.ok) throw new Error();
+                                myObject.connect(code, name);
+                            })
+                            .catch(() => myObject.failForm('Could not reach the server. Try again.'));
+                    }
+                },
+
+                failForm(message) {
+                    myObject.roomError = message;
+                    myObject.busy = false;
+                },
+
+                // Opens the socket. The saved token (if any) lets us reclaim our seat after a refresh/reconnect.
+                connect(code, name) {
+                    myObject.closeSocket();
+                    myObject.session = { code: code, name: name, joined: false, gaveUp: false, attempts: 0 };
+                    myObject.connection = 'connecting';
+                    myObject.openSocket();
+                },
+
+                openSocket() {
+                    const s = myObject.session;
+                    if (!s) return;
+                    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+                    const ws = new WebSocket(proto + location.host + '/api/rooms/' + s.code + '/ws');
+                    myObject.ws = ws;
+
+                    ws.onopen = () => {
+                        s.attempts = 0;
+                        ws.send(JSON.stringify({
+                            type: 'join',
+                            name: s.name,
+                            token: localStorage.getItem('atr:token:' + s.code) || ''
+                        }));
+                        myObject.pinger = setInterval(() => {
+                            if (ws.readyState === 1) ws.send('ping');
+                        }, 25000);
+                    };
+
+                    ws.onmessage = (event) => {
+                        let msg;
+                        try { msg = JSON.parse(event.data); } catch (e) { return; }  // "pong"
+                        myObject.handleServerMessage(msg);
+                    };
+
+                    ws.onclose = () => {
+                        clearInterval(myObject.pinger);
+                        if (myObject.ws !== ws || !myObject.session) return;  // we closed it on purpose
+                        if (s.gaveUp) return;
+                        if (!s.joined) {
+                            // Never made it into the room (refused handshake / network failure).
+                            if (myObject.roomScreen) { myObject.failForm('Could not join that room.'); myObject.session = null; myObject.connection = 'idle'; }
+                            else myObject.scheduleReconnect();
+                            return;
+                        }
+                        myObject.scheduleReconnect();
+                    };
+                },
+
+                scheduleReconnect() {
+                    const s = myObject.session;
+                    if (!s) return;
+                    myObject.connection = 'reconnecting';
+                    s.attempts++;
+                    clearTimeout(myObject.reconnectTimer);
+                    myObject.reconnectTimer = setTimeout(() => {
+                        // Make sure the room still exists before retrying.
+                        fetch('/api/rooms/' + s.code).then(r => {
+                            if (myObject.session !== s) return;
+                            if (r.status === 404) return myObject.exitRoom('That room has closed.');
+                            myObject.openSocket();
+                        }).catch(() => myObject.scheduleReconnect());
+                    }, Math.min(1000 * s.attempts, 5000));
+                },
+
+                handleServerMessage(msg) {
+                    const s = myObject.session;
+                    if (!s) return;
+                    if (msg.type === 'joined') {
+                        s.joined = true;
+                        localStorage.setItem('atr:token:' + s.code, msg.token);
+                        localStorage.setItem('atr:active', JSON.stringify({ code: s.code, name: s.name }));
+                    } else if (msg.type === 'state') {
+                        myObject.connection = 'open';
+                        myObject.busy = false;
+                        myObject.roomScreen = null;
+                        myObject.room = msg.state;
+                    } else if (msg.type === 'kicked') {
+                        myObject.exitRoom(s.leaving ? '' : 'You were removed from the room.');
+                    } else if (msg.type === 'error') {
+                        if (!s.joined) {
+                            s.gaveUp = true;  // e.g. room is full: don't retry
+                            myObject.failForm(msg.message);
+                            myObject.closeSocket();
+                            myObject.session = null;
+                            myObject.connection = 'idle';
+                        } else {
+                            myObject.showToast(msg.message);
+                        }
+                    }
+                },
+
+                send(message) {
+                    if (myObject.ws && myObject.ws.readyState === 1) myObject.ws.send(JSON.stringify(message));
+                },
+
+                leaveRoom() {
+                    const s = myObject.session;
+                    if (s && s.joined) {
+                        s.leaving = true;
+                        myObject.send({ type: 'leave' });  // server replies 'kicked' and closes
+                        setTimeout(() => { if (myObject.session === s) myObject.exitRoom(''); }, 1500);
+                    } else {
+                        myObject.exitRoom('');
+                    }
+                },
+
+                // Back to the welcome screen.
+                exitRoom(notice) {
+                    const s = myObject.session;
+                    if (s) localStorage.removeItem('atr:token:' + s.code);
+                    localStorage.removeItem('atr:active');
+                    myObject.closeSocket();
+                    myObject.session = null;
+                    myObject.room = null;
+                    myObject.roomScreen = null;
+                    myObject.connection = 'idle';
+                    myObject.busy = false;
+                    myObject.roomError = '';
+                    if (notice) myObject.showToast(notice);
+                    history.replaceState(null, '', location.pathname);
+                },
+
+                closeSocket() {
+                    clearInterval(myObject.pinger);
+                    clearTimeout(myObject.reconnectTimer);
+                    const ws = myObject.ws;
+                    myObject.ws = null;
+                    if (ws) { try { ws.close(); } catch (e) { } }
+                },
+
+                showToast(message) {
+                    myObject.toast = message;
+                    clearTimeout(myObject.toastTimer);
+                    myObject.toastTimer = setTimeout(() => { myObject.toast = ''; }, 3500);
+                },
+
+                shareRoom() {
+                    const url = location.origin + location.pathname + '?room=' + myObject.room.code;
+                    const text = 'Join my Around the Room game! Room code: ' + myObject.room.code;
+                    if (navigator.share) {
+                        navigator.share({ title: 'Around the Room', text: text, url: url }).catch(() => { });
+                    } else if (navigator.clipboard) {
+                        navigator.clipboard.writeText(url).then(() => {
+                            myObject.shareNote = 'Link copied!';
+                            setTimeout(() => { myObject.shareNote = ''; }, 2000);
+                        });
+                    }
+                },
+
+                // On load: follow an invite link (?room=ABCD), or resume a room we were in before a refresh.
+                resumeOrInvite() {
+                    const invited = (new URLSearchParams(location.search).get('room') || '').toUpperCase();
+                    if (/^[A-Z]{4}$/.test(invited)) {
+                        myObject.joinCode = invited;
+                        myObject.roomScreen = 'join';
+                        return;
+                    }
+                    let active = null;
+                    try { active = JSON.parse(localStorage.getItem('atr:active')); } catch (e) { }
+                    if (active && active.code && localStorage.getItem('atr:token:' + active.code)) {
+                        fetch('/api/rooms/' + active.code).then(r => {
+                            if (r.ok) myObject.connect(active.code, active.name);
+                            else if (r.status === 404) myObject.exitRoom('');
+                        }).catch(() => { });
+                    }
+                },
+
+                shuffle(array) {
+                    var currentIndex = array.length,
+                        temporaryValue, randomIndex;
+
+                    // While there remain elements to shuffle...
+                    while (0 !== currentIndex) {
+
+                        // Pick a remaining element...
+                        randomIndex = Math.floor(Math.random() * currentIndex);
+                        currentIndex -= 1;
+
+                        // And swap it with the current element.
+                        temporaryValue = array[currentIndex];
+                        array[currentIndex] = array[randomIndex];
+                        array[randomIndex] = temporaryValue;
+                    }
+
+                    return array;
+                }
+            }
+        })
+
+        // Phones drop sockets whenever the screen locks; reconnect as soon as the page is visible again.
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible' && myObject.session && myObject.session.joined
+                && (!myObject.ws || myObject.ws.readyState > 1)) {
+                clearTimeout(myObject.reconnectTimer);
+                myObject.openSocket();
+            }
+        });
+
+        myObject.resumeOrInvite();
+    </script>
+
+</body>
+
+</html>

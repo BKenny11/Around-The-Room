@@ -6,6 +6,7 @@ import {
   removePlayer,
   claimHost,
   startGame,
+  setPacks,
   resetToLobby,
   skipTurn,
   drawCard,
@@ -13,6 +14,8 @@ import {
 } from './game.js';
 
 const CARDS = globalThis.data.cards;
+const PACK_IDS = globalThis.data.packs.map((p) => p.id);
+const DEFAULT_PACKS = globalThis.data.packs.filter((p) => p.defaultOn).map((p) => p.id);
 
 // Letters only, minus the ones that are easy to misread out loud (I, L, O).
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -90,6 +93,10 @@ export class Room extends DurableObject {
     this.state = null;
     ctx.blockConcurrencyWhile(async () => {
       this.state = (await ctx.storage.get('state')) ?? null;
+      // Rooms saved before card packs existed have no `packs` setting.
+      if (this.state && !this.state.settings.packs) {
+        this.state.settings = { packs: DEFAULT_PACKS };
+      }
     });
     // Keepalive pings from clients are answered without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -101,7 +108,7 @@ export class Room extends DurableObject {
     if (url.pathname === '/create' && request.method === 'POST') {
       if (this.state) return new Response(null, { status: 409 });
       const { code } = await request.json();
-      this.state = createRoomState(code);
+      this.state = createRoomState(code, Date.now(), DEFAULT_PACKS);
       await this.save();
       return new Response(null, { status: 201 });
     }
@@ -217,10 +224,12 @@ export class Room extends DurableObject {
     };
 
     switch (msg.type) {
-      case 'start':
+      case 'start': {
         if (needHost() || state.phase !== 'lobby') return;
-        startGame(state, CARDS);
+        const started = startGame(state, CARDS);
+        if (started.error) return this.sendError(ws, started.error);
         return this.commit();
+      }
 
       case 'draw': {
         if (state.phase !== 'playing') return;
@@ -244,7 +253,7 @@ export class Room extends DurableObject {
 
       case 'settings':
         if (needHost() || state.phase !== 'lobby') return;
-        if (typeof msg.usePlayerNames === 'boolean') state.settings.usePlayerNames = msg.usePlayerNames;
+        if (!setPacks(state, msg.packs, PACK_IDS)) return this.sendError(ws, 'Pick at least one pack.');
         return this.commit();
 
       case 'kick': {

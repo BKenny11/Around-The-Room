@@ -12,7 +12,7 @@ A drinking card game. Play on one shared device, or create a **room** so everyon
 - `Room` (a **Durable Object**, one per room code) holds the authoritative game state: players, turn order, the shuffled deck and recent cards. Every action goes through it, so everyone sees the same card text, in the same order.
 - `src/game.js` – pure game rules (no Cloudflare APIs), covered by `test/game.test.js`.
 
-Game flow: the host creates a room and shares the code/link → players join with a name → host starts → players take turns drawing (the host can draw for anyone, e.g. if someone's phone dies, and can skip or remove players). Cards using `$p0`/`$p1`/`$p2` get real player names filled in once, server-side. Reconnecting after a refresh or a screen lock puts you back in your seat. Rooms with nobody connected are deleted after 6 hours.
+Game flow: the host creates a room and shares the code/link → players join with a name → host picks the card packs and starts → players take turns drawing (the host can draw for anyone, e.g. if someone's phone dies, and can skip or remove players). Cards using `$p0`/`$p1`/`$p2` get real player names filled in once, server-side. Reconnecting after a refresh or a screen lock puts you back in your seat. Rooms with nobody connected are deleted after 6 hours.
 
 ## Local development
 
@@ -37,4 +37,6 @@ To deploy on every `git push`, in the Cloudflare dashboard go to **Workers & Pag
 
 ## Editing cards
 
-Cards live in `public/cards.js` and are shared by the single-device game and the server. Redeploy after changing them.
+Cards live in `public/cards.js`, grouped into **packs** (Base, Player Specific, Christmas). The host ticks which packs go into the deck in the room lobby. The instructions for adding cards and packs are at the top of that file. The single-device game and the server share the same file, so redeploy after changing it.
+
+Single-device mode uses Base for Quick Start and Base + Player Specific for Enter Players.

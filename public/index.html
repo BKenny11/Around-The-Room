@@ -117,13 +117,19 @@
                 </div>
             </div>
 
-            <label class="option" v-if="isHost">
-                <input type="checkbox" :checked="room.settings.usePlayerNames"
-                    @change="send({ type: 'settings', usePlayerNames: $event.target.checked })">
-                Use player names in cards
-            </label>
-            <div class="option" v-else>
-                Player names in cards: {{ room.settings.usePlayerNames ? 'on' : 'off' }}
+            <div class="pack-picker">
+                <div class="pack-heading">Card packs <span v-if="isHost">- pick what goes in the deck</span></div>
+                <label v-for="pack of packs" :key="pack.id" class="pack-option"
+                    :class="{ unavailable: !isHost || pack.count === 0 }">
+                    <input type="checkbox" :checked="room.settings.packs.includes(pack.id)"
+                        :disabled="!isHost || pack.count === 0" @change="togglePack(pack.id, $event)">
+                    <span class="pack-text">
+                        <span class="pack-name">{{ pack.name }}</span>
+                        <span class="pack-count">{{ pack.count ? pack.count + ' cards' : 'no cards yet' }}</span>
+                        <span class="pack-desc">{{ pack.description }}</span>
+                    </span>
+                </label>
+                <div class="pack-total">{{ deckSize }} cards in the deck</div>
             </div>
 
             <div v-if="isHost">
@@ -134,10 +140,11 @@
                 <div v-if="!host || !host.connected"><button class="link-button" @click="send({ type: 'claimHost' })">Host is
                         offline - take over as host</button></div>
             </div>
+            <div><button class="link-button" @click="leaveRoom()">Leave Room</button></div>
         </div>
 
         <!-- Game -->
-        <div v-if="room && room.phase === 'playing'">
+        <div v-if="room && room.phase === 'playing'" class="room-game">
             <div class="turn-banner">
                 <div v-if="room.deckCount === 0 && !room.history.length">No cards to draw!</div>
                 <div v-else-if="room.deckCount === 0">That was the last card!</div>
@@ -157,6 +164,7 @@
                     {{ room.deckCount === 0 ? 'Out of Cards' : (canDraw ? 'Draw Card' : 'Waiting...') }}
                 </button>
                 <div class="cards-holder">
+                    <div class="card-placeholder" v-if="!visibleCards.length">Cards you draw will appear here</div>
                     <div class="card animated slideInLeft faster" v-for="card of visibleCards" :key="card.seq">
                         <div class="card-meta">{{ card.playerName }} drew</div>
                         {{ card.text }}
@@ -168,13 +176,15 @@
                 <span v-for="p of room.players" :key="p.id" class="strip-player"
                     :class="{ current: p.id === room.turnId, offline: !p.connected }">{{ p.name }}</span>
             </div>
+
+            <div class="room-footer">
+                <button v-if="isHost" class="add-suggestion-button" @click="send({ type: 'newGame' })">Back to Lobby</button>
+                <button class="new-game-button" @click="leaveRoom()">Leave Room</button>
+            </div>
         </div>
 
         <div class="room-toast" v-if="toast">{{ toast }}</div>
         <div class="connection-note" v-if="room && connection !== 'open'">Reconnecting...</div>
-        <button v-if="room && isHost && room.phase === 'playing'" class="add-suggestion-button"
-            @click="send({ type: 'newGame' })">Back to Lobby</button>
-        <button v-if="room" class="new-game-button" @click="leaveRoom()">Leave Room</button>
 
         <!-- <button v-if="gameStarted" class="add-suggestion-button" onclick="myObject.openSuggestionModal()">Suggest
             Card</button> -->
@@ -234,13 +244,19 @@
                 canDraw() {
                     return !!this.room && this.room.deckCount > 0 && (this.myTurn || this.isHost);
                 },
-                visibleCards() { return this.room ? this.room.history.slice(-3) : []; }
+                visibleCards() { return this.room ? this.room.history.slice(-3) : []; },
+                packs() { return data.packs; },
+                deckSize() {
+                    if (!this.room) return 0;
+                    return this.packs.filter(p => this.room.settings.packs.includes(p.id))
+                        .reduce((total, p) => total + p.count, 0);
+                }
             },
             methods: {
                 startGame() {
                     myObject.gameStarted = true;
                     myObject.cardsPulled = [];
-                    myObject.cards = data.cards
+                    myObject.cards = data.cards.filter(card => card.pack === 'base' || card.pack === 'players');
                     // fetch('https://bkcards-api-1d638a347ffe.herokuapp.com/card/all')
                     //     .then(response => response.json())
                     //     .then(data => {
@@ -257,7 +273,7 @@
                 quickStart() {
                     myObject.gameStarted = true;
                     myObject.cardsPulled = [];
-                    myObject.cards = data.cards;
+                    myObject.cards = data.cards.filter(card => card.pack === 'base');  // no names entered, so no name cards
                     // fetch('https://bkcards-api-1d638a347ffe.herokuapp.com/card/all')
                     //     .then(response => response.json())
                     //     .then(data => {
@@ -471,6 +487,18 @@
 
                 send(message) {
                     if (myObject.ws && myObject.ws.readyState === 1) myObject.ws.send(JSON.stringify(message));
+                },
+
+                // Host ticks/unticks a pack. The server owns the setting; we just ask.
+                togglePack(id, event) {
+                    const selected = myObject.room.settings.packs.filter(p => p !== id);
+                    if (event.target.checked) selected.push(id);
+                    if (!selected.length) {
+                        event.target.checked = true;  // keep the box ticked: at least one pack is required
+                        myObject.showToast('Pick at least one pack.');
+                        return;
+                    }
+                    myObject.send({ type: 'settings', packs: selected });
                 },
 
                 leaveRoom() {

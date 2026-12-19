@@ -7,13 +7,13 @@ export const NAME_MAX = 20;
 export const HISTORY_MAX = 30; // cards kept in storage
 export const HISTORY_SENT = 5; // cards sent to clients (they only render the top few)
 
-export function createRoomState(code, now = Date.now()) {
+export function createRoomState(code, now = Date.now(), packs = ['base', 'players']) {
   return {
     code,
     createdAt: now,
     phase: 'lobby', // 'lobby' | 'playing'
     hostId: null,
-    settings: { usePlayerNames: true },
+    settings: { packs }, // ids of the card packs in the deck
     players: [], // { id, token, name }  -- token is secret, never sent to clients
     turnIndex: 0, // index into players of whoever draws next
     deck: [], // remaining card ids, shuffled; draw from the end
@@ -102,12 +102,26 @@ export function claimHost(state, id, connectedIds) {
 
 // ---------- game flow ----------
 
+// Builds the deck from the selected packs. Cards carry the id of their pack.
 export function startGame(state, cards, rng = Math.random) {
-  const usable = cards.filter((c) => state.settings.usePlayerNames || playerSlots(c.text) === 0);
+  const selected = new Set(state.settings.packs);
+  const usable = cards.filter((c) => selected.has(c.pack));
+  if (!usable.length) return { error: 'The selected packs have no cards in them.' };
   state.deck = shuffle(usable.map((c) => c.id), rng);
   state.history = [];
   state.turnIndex = 0;
   state.phase = 'playing';
+  return { count: usable.length };
+}
+
+// Replaces the selected packs. Unknown ids are dropped; at least one must remain.
+export function setPacks(state, requested, validIds) {
+  if (!Array.isArray(requested)) return false;
+  const valid = new Set(validIds);
+  const packs = [...new Set(requested)].filter((id) => valid.has(id));
+  if (!packs.length) return false;
+  state.settings.packs = packs;
+  return true;
 }
 
 export function resetToLobby(state) {

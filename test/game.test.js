@@ -2,13 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createRoomState, addPlayer, removePlayer, claimHost, startGame, resetToLobby,
-  skipTurn, drawCard, publicState, sanitizeName, playerSlots, fillNames, MAX_PLAYERS,
+  skipTurn, drawCard, publicState, sanitizeName, playerSlots, fillNames, setPacks, MAX_PLAYERS,
 } from '../src/game.js';
 
 const CARDS = [
-  { id: 1, text: 'Everyone drinks.' },
-  { id: 2, text: 'Vote between $p0 and $p1. Loser drinks.' },
-  { id: 3, text: '$p0, $p1 and $p2 take a shot. $p0 goes first.' },
+  { id: 'base:0', pack: 'base', text: 'Everyone drinks.' },
+  { id: 'players:0', pack: 'players', text: 'Vote between $p0 and $p1. Loser drinks.' },
+  { id: 'players:1', pack: 'players', text: '$p0, $p1 and $p2 take a shot. $p0 goes first.' },
+  { id: 'christmas:0', pack: 'christmas', text: 'Drink if you have ever re-gifted a present.' },
 ];
 
 function room(...names) {
@@ -50,14 +51,20 @@ test('playerSlots / fillNames', () => {
 
 test('turns go around in order and wrap', () => {
   const s = room('A', 'B', 'C');
-  startGame(s, [{ id: 1, text: 'x' }, { id: 2, text: 'y' }, { id: 3, text: 'z' }, { id: 4, text: 'w' }]);
+  s.settings.packs = ['base', 'christmas'];
+  const cards = [
+    { id: 'base:0', pack: 'base', text: 'x' }, { id: 'base:1', pack: 'base', text: 'y' },
+    { id: 'base:2', pack: 'base', text: 'z' }, { id: 'base:3', pack: 'base', text: 'w' },
+  ];
+  startGame(s, cards);
   const drawers = [];
-  for (let i = 0; i < 4; i++) drawers.push(drawCard(s, [{ id: 1, text: 'x' }, { id: 2, text: 'y' }, { id: 3, text: 'z' }, { id: 4, text: 'w' }]).entry.playerName);
+  for (let i = 0; i < 4; i++) drawers.push(drawCard(s, cards).entry.playerName);
   assert.deepEqual(drawers, ['A', 'B', 'C', 'A']);
 });
 
-test('every card is drawn exactly once, then the deck is empty', () => {
+test('every card in the selected packs is drawn exactly once, then the deck is empty', () => {
   const s = room('A', 'B', 'C');
+  s.settings.packs = ['base', 'players'];
   startGame(s, CARDS);
   const seen = [];
   for (;;) {
@@ -65,19 +72,40 @@ test('every card is drawn exactly once, then the deck is empty', () => {
     if (r.error) break;
     seen.push(r.entry.cardId);
   }
-  assert.deepEqual(seen.sort(), [1, 2, 3]);
+  assert.deepEqual(seen.sort(), ['base:0', 'players:0', 'players:1']);
   assert.equal(s.deck.length, 0);
 });
 
-test('player-name cards are left out when the option is off', () => {
+test('only cards from the selected packs go in the deck', () => {
   const s = room('A', 'B', 'C');
-  s.settings.usePlayerNames = false;
+  s.settings.packs = ['christmas'];
+  assert.deepEqual(startGame(s, CARDS), { count: 1 });
+  assert.deepEqual(s.deck, ['christmas:0']);
+  s.settings.packs = ['base', 'christmas'];
   startGame(s, CARDS);
-  assert.deepEqual(s.deck, [1]);
+  assert.deepEqual([...s.deck].sort(), ['base:0', 'christmas:0']);
+});
+
+test('starting with packs that contain no cards fails and changes nothing', () => {
+  const s = room('A', 'B');
+  s.settings.packs = ['nope'];
+  assert.ok(startGame(s, CARDS).error);
+  assert.equal(s.phase, 'lobby');
+});
+
+test('setPacks keeps valid unique ids, drops unknown ones, refuses an empty pick', () => {
+  const s = room('A');
+  const valid = ['base', 'players', 'christmas'];
+  assert.equal(setPacks(s, ['christmas', 'christmas', 'bogus'], valid), true);
+  assert.deepEqual(s.settings.packs, ['christmas']);
+  assert.equal(setPacks(s, [], valid), false);
+  assert.equal(setPacks(s, ['bogus'], valid), false);
+  assert.equal(setPacks(s, 'base', valid), false);
+  assert.deepEqual(s.settings.packs, ['christmas']); // unchanged after refusals
 });
 
 test('cards needing more names than players are skipped, never shown with blanks', () => {
-  const s = room('A', 'B'); // card 3 needs three names
+  const s = room('A', 'B'); // players:1 needs three names
   startGame(s, CARDS);
   const texts = [];
   for (let r; !(r = drawCard(s, CARDS)).error;) texts.push(r.entry.text);
